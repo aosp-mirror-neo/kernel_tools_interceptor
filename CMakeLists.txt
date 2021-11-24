@@ -28,8 +28,8 @@ set(CMAKE_LIBRARY_OUTPUT_DIRECTORY lib64)
 find_package(Protobuf REQUIRED)
 
 # just enough libbase from the android-base
-add_library(android-base STATIC ../../../system/libbase/strings.cpp)
-target_include_directories(android-base SYSTEM PUBLIC ../../../system/libbase/include/ )
+add_library(android-base STATIC ../../system/libbase/strings.cpp)
+target_include_directories(android-base SYSTEM PUBLIC ../../system/libbase/include/ )
 
 # interceptor_log - the protobuf library
 include_directories(${Protobuf_INCLUDE_DIRS})
