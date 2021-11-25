@@ -90,12 +90,19 @@ static Command instantiate_command(const char* program, char* const argv[], char
   return result;
 }
 
+static std::optional<std::string> command_getenv(const Command& command, const char* key) {
+  const auto& env = command.environment_variables();
+  if (const auto iter = env.find(key); iter != env.cend()) {
+    return {iter->second};
+  }
+  return {};
+}
+
 static void make_relative(Command* command) {
   // determine the ROOT_DIR
   std::string root_directory;
-  if (auto it = command->environment_variables().find(kEnvRootDirectory);
-      it != command->environment_variables().cend()) {
-    root_directory = it->second;
+  if (const auto root = command_getenv(*command, kEnvRootDirectory)) {
+    root_directory = *root;
     if (root_directory[root_directory.size() - 1] != '/') {
       root_directory += '/';
     }
@@ -313,12 +320,9 @@ static void process_command(const char* filename, char* const argv[], char* cons
 }
 
 static void log(const interceptor::Command& command) {
-  const auto& env = command.environment_variables();
-
-  if (const auto env_it = env.find(kEnvCommandLog); env_it != env.cend()) {
+  if (const auto log = command_getenv(command, kEnvCommandLog)) {
     std::ofstream file;
-    file.open(std::string(env_it->second),
-              std::ofstream::out | std::ofstream::app | std::ofstream::binary);
+    file.open(std::string(*log), std::ofstream::out | std::ofstream::app | std::ofstream::binary);
     interceptor::Message message;
     *message.mutable_command() = command;
     message.mutable_command()->clear_environment_variables();
