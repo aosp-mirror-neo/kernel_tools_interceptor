@@ -39,10 +39,4 @@ using Outputs = Inputs;
 
 std::ostream& operator<<(std::ostream& os, const interceptor::Command& command);
 
-// Command analysis
-
-struct AnalysisResult {
-  Inputs inputs;
-  Outputs outputs;
-};
 }  // namespace interceptor

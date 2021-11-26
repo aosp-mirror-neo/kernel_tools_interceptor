@@ -27,6 +27,7 @@
 #include <iomanip>
 #include <iostream>
 #include <iterator>
+#include <memory>
 #include <regex>
 #include <sstream>
 #include <string>
@@ -178,10 +179,26 @@ std::ostream& operator<<(std::ostream& os, const interceptor::Command& command) 
 
 }
 
-static AnalysisResult analyze_command(const interceptor::Command& command);
+/// COMMAND ANALYSIS
 
-static void analyze(Command* command) {
-  auto [inputs, outputs] = analyze_command(*command);
+struct InputsOutputs {
+  Inputs inputs;
+  Outputs outputs;
+};
+
+class Analyzer {
+ public:
+  static std::unique_ptr<Analyzer> get(const interceptor::Command&);
+  virtual ~Analyzer() = default;
+
+  void set_inputs_outputs(Command* command) const;
+
+ protected:
+  virtual InputsOutputs determine_inputs_outputs(const Command&) const { return {}; }
+};
+
+void Analyzer::set_inputs_outputs(Command* command) const {
+  auto [inputs, outputs] = determine_inputs_outputs(*command);
 
   // TODO: this sanitizing should be done during make_relative
   for (auto& input : inputs) {
@@ -201,93 +218,96 @@ static void analyze(Command* command) {
     }
   }
 
-  *command->mutable_inputs() = {inputs.cbegin(), inputs.cend()};
-  *command->mutable_outputs() = {outputs.cbegin(), outputs.cend()};
+  *command->mutable_inputs() = {inputs.begin(), inputs.end()};
+  *command->mutable_outputs() = {outputs.begin(), outputs.end()};
 }
 
-/// COMMAND ANALYSIS
+class CompileLinkerAnalyzer : public Analyzer {
+  InputsOutputs determine_inputs_outputs(const Command& command) const final {
+    static constexpr std::array kSkipNextArguments{
+        "-isystem", "-I", "-L", "-m", "-soname", "-z",
+    };
+    static constexpr std::string_view kOutputOption = "-Wp,-MMD,";
 
-using Analyzer = std::function<AnalysisResult(const std::string&, const ArgVec&, const EnvMap&)>;
+    InputsOutputs result;
+    bool next_is_out = false;
+    bool skip_next = false;
+    // skip arguments[0] as this is the program itself
+    for (auto it = command.arguments().cbegin() + 1; it != command.arguments().cend(); ++it) {
+      const auto& argument = *it;
+      if (argument == "-o") {
+        next_is_out = true;
+        continue;
+      }
+      if (next_is_out) {
+        result.outputs.push_back(argument);
+        next_is_out = false;
+        continue;
+      }
+      if (argument.rfind(kOutputOption, 0) == 0) {
+        result.outputs.push_back(argument.substr(kOutputOption.size()));
+      }
+      if (skip_next) {
+        skip_next = false;
+        continue;
+      }
+      if (std::find(kSkipNextArguments.cbegin(), kSkipNextArguments.cend(), argument) !=
+          kSkipNextArguments.cend()) {
+        skip_next = true;
+      }
+      // ignore test compilations
+      if (argument == "/dev/null" || argument == "-") {
+        return {};
+      }
+      if (argument[0] == '-') {  // ignore flags
+        continue;
+      }
+      result.inputs.push_back(argument);
+    }
 
-static AnalysisResult analyze_compiler_linker(const std::string&, const ArgVec& arguments,
-                                              const EnvMap&) {
-  static constexpr std::array kSkipNextArguments{
-      "-isystem", "-I", "-L", "-m", "-soname", "-z",
-  };
-  static constexpr std::string_view kOutputOption = "-Wp,-MMD,";
-
-  AnalysisResult result;
-  bool next_is_out = false;
-  bool skip_next = false;
-  // skip arguments[0] as this is the program itself
-  for (auto it = arguments.cbegin() + 1; it != arguments.cend(); ++it) {
-    const auto& argument = *it;
-    if (argument == "-o") {
-      next_is_out = true;
-      continue;
-    }
-    if (next_is_out) {
-      result.outputs.push_back(argument);
-      next_is_out = false;
-      continue;
-    }
-    if (argument.rfind(kOutputOption, 0) == 0) {
-      result.outputs.push_back(argument.substr(kOutputOption.size()));
-    }
-    if (skip_next) {
-      skip_next = false;
-      continue;
-    }
-    if (std::find(kSkipNextArguments.cbegin(), kSkipNextArguments.cend(), argument) !=
-        kSkipNextArguments.cend()) {
-      skip_next = true;
-    }
-    // ignore test compilations
-    if (argument == "/dev/null" || argument == "-") {
-      return {};
-    }
-    if (argument[0] == '-') {  // ignore flags
-      continue;
-    }
-    result.inputs.push_back(argument);
-  }
-
-  return result;
-}
-
-static AnalysisResult analyze_archiver(const std::string&, const ArgVec& arguments, const EnvMap&) {
-  AnalysisResult result;
-
-  if (arguments.size() < 3) {
     return result;
   }
-  // skip arguments[0] as this is the program itself
-  // skip arguments[1] are the archiver flags
-  // arguments[2] is the output
-  result.outputs.push_back(arguments[2]);
-  // arguments[3:] are the inputs
-  result.inputs.insert(result.inputs.cend(), arguments.cbegin() + 3, arguments.cend());
-  return result;
-}
-
-static const std::initializer_list<std::pair<std::regex, Analyzer>> analyzers{
-    {
-        std::regex("^(.*/)?(clang|clang\\+\\+|gcc|g\\+\\+|ld(\\.lld)?|llvm-strip)$"),
-        analyze_compiler_linker,
-    },
-    {
-        std::regex("^(.*/)?(llvm-)?ar$"),
-        analyze_archiver,
-    },
 };
 
-static AnalysisResult analyze_command(const Command& command) {
-  for (const auto& [regex, analyzer] : analyzers) {
+class ArchiverAnalyzer : public Analyzer {
+  InputsOutputs determine_inputs_outputs(const Command& command) const final {
+    InputsOutputs result;
+
+    const auto& arguments = command.arguments();
+
+    if (arguments.size() < 3) {
+      return result;
+    }
+    // skip arguments[0] as this is the program itself
+    // skip arguments[1] are the archiver flags
+    // arguments[2] is the output
+    result.outputs.push_back(arguments[2]);
+    // arguments[3:] are the inputs
+    result.inputs.insert(result.inputs.cend(), arguments.cbegin() + 3, arguments.cend());
+    return result;
+  }
+};
+
+static const std::initializer_list<
+    std::pair<std::regex, std::function<std::unique_ptr<Analyzer>()>>>
+    analyzers{
+        {
+            std::regex("^(.*/)?(clang|clang\\+\\+|gcc|g\\+\\+|ld(\\.lld)?|llvm-strip)$"),
+            []() { return std::make_unique<CompileLinkerAnalyzer>(); },
+        },
+        {
+            std::regex("^(.*/)?(llvm-)?ar$"),
+            []() { return std::make_unique<ArchiverAnalyzer>(); },
+        },
+    };
+
+std::unique_ptr<Analyzer> Analyzer::get(const Command& command) {
+  for (const auto& [regex, analyzer_factory] : analyzers) {
     if (std::regex_match(command.arguments()[0], regex)) {
-      return analyzer(command.program(), command.arguments(), command.environment_variables());
+      return analyzer_factory();
     }
   }
-  return {};
+  return std::make_unique<Analyzer>();
 }
 
 }  // namespace interceptor
@@ -306,6 +326,8 @@ static void process_command(const char* filename, char* const argv[], char* cons
 
   auto command = interceptor::instantiate_command(filename, argv, envp);
 
+  const auto analyzer = interceptor::Analyzer::get(command);
+
   // rewrite all command line arguments (including the program itself) to use
   // paths relative to ROOT_DIR. This is essential for reproducible builds and
   // furthermore necessary to produce cache hits in RBE.
@@ -313,7 +335,7 @@ static void process_command(const char* filename, char* const argv[], char* cons
     make_relative(&command);
   }
 
-  analyze(&command);
+  analyzer->set_inputs_outputs(&command);
 
   log(command);
 
