@@ -99,7 +99,7 @@ static std::optional<std::string> command_getenv(const Command& command, const c
   return {};
 }
 
-static void make_relative(Command* command) {
+static void default_make_relative(Command* command) {
   // determine the ROOT_DIR
   std::string root_directory;
   if (const auto root = command_getenv(*command, kEnvRootDirectory)) {
@@ -192,6 +192,7 @@ class Analyzer {
   virtual ~Analyzer() = default;
 
   void set_inputs_outputs(Command* command) const;
+  virtual void make_relative(Command*) const {}
 
  protected:
   virtual InputsOutputs determine_inputs_outputs(const Command&) const { return {}; }
@@ -267,6 +268,8 @@ class CompileLinkerAnalyzer : public Analyzer {
 
     return result;
   }
+
+  void make_relative(Command* command) const final { default_make_relative(command); }
 };
 
 class ArchiverAnalyzer : public Analyzer {
@@ -286,6 +289,8 @@ class ArchiverAnalyzer : public Analyzer {
     result.inputs.insert(result.inputs.cend(), arguments.cbegin() + 3, arguments.cend());
     return result;
   }
+
+  void make_relative(Command* command) const final { default_make_relative(command); }
 };
 
 static const std::initializer_list<
@@ -332,7 +337,7 @@ static void process_command(const char* filename, char* const argv[], char* cons
   // paths relative to ROOT_DIR. This is essential for reproducible builds and
   // furthermore necessary to produce cache hits in RBE.
   if (command_getenv(command, kEnvMakeRelative)) {
-    make_relative(&command);
+    analyzer->make_relative(&command);
   }
 
   analyzer->set_inputs_outputs(&command);
