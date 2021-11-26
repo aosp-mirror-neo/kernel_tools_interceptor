@@ -33,18 +33,22 @@ namespace fs = std::filesystem;
 struct Options {
   std::string command_line;
   std::optional<fs::path> command_log;
+  bool make_relative = false;
 };
 
 static Options parse_args(int argc, char* argv[]) {
   Options result;
 
   while (1) {
-    static struct option long_options[] = {{"command-log", required_argument, 0, 'l'},
-                                           {0, 0, 0, 0}};
+    static struct option long_options[] = {
+        {"command-log", required_argument, 0, 'l'},
+        {"make-relative", no_argument, 0, 'r'},
+        {0, 0, 0, 0},
+    };
     /* getopt_long stores the option index here. */
     int option_index = 0;
 
-    auto c = getopt_long(argc, argv, "l:", long_options, &option_index);
+    auto c = getopt_long(argc, argv, "l:r", long_options, &option_index);
 
     /* Detect the end of the options. */
     if (c == -1) {
@@ -54,6 +58,10 @@ static Options parse_args(int argc, char* argv[]) {
     switch (c) {
       case 'l':
         result.command_log = fs::absolute(optarg);
+        break;
+
+      case 'r':
+        result.make_relative = true;
         break;
 
       case '?':
@@ -75,6 +83,12 @@ static Options parse_args(int argc, char* argv[]) {
   result.command_line = ss.str();
 
   return result;
+}
+
+static void process_options(const Options& options) {
+  if (options.make_relative) {
+    setenv(kEnvMakeRelative, "1", 1);
+  }
 }
 
 static void setup_interceptor_library_path() {
@@ -150,6 +164,8 @@ class CommandLog {
 
 int main(int argc, char* argv[]) {
   const auto& options = parse_args(argc, argv);
+
+  process_options(options);
 
   setup_interceptor_library_path();
   const auto root_directory = set_up_root_directory();

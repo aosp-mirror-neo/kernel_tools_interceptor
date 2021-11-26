@@ -26,6 +26,7 @@
 // Options passed via environment variables from the interceptor starter
 constexpr static auto kEnvCommandLog = "INTERCEPTOR_command_log";
 constexpr static auto kEnvRootDirectory = "INTERCEPTOR_root_directory";
+constexpr static auto kEnvMakeRelative = "INTERCEPTOR_make_relative";
 
 namespace interceptor {
 

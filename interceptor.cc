@@ -309,7 +309,9 @@ static void process_command(const char* filename, char* const argv[], char* cons
   // rewrite all command line arguments (including the program itself) to use
   // paths relative to ROOT_DIR. This is essential for reproducible builds and
   // furthermore necessary to produce cache hits in RBE.
-  make_relative(&command);
+  if (command_getenv(command, kEnvMakeRelative)) {
+    make_relative(&command);
+  }
 
   analyze(&command);
 
