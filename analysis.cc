@@ -29,6 +29,8 @@
 #include <unordered_set>
 #include <vector>
 
+#include "interceptor_utils.h"
+
 #include "log.pb.h"
 
 namespace fs = std::filesystem;
@@ -39,6 +41,9 @@ struct Options {
   fs::path command_log;
   OutputFormat output_format = OutputFormat::TEXT;
   fs::path output;
+
+  // options for compdb
+  bool compdb_use_commands = false;
 };
 
 static Options parse_arguments(int argc, char* argv[]) {
@@ -54,7 +59,7 @@ static Options parse_arguments(int argc, char* argv[]) {
     std::cerr << "usage: " << argv[0] << '\n'
               << "  -l|--command-log filename\n"
               << "  -o|--output filename\n"
-              << " [-t|--output-type (text|compdb)]\n";
+              << " [-t|--output-type (text|compdb|compdb_commands)]\n";
     exit(EX_USAGE);
   };
   while (true) {
@@ -73,6 +78,9 @@ static Options parse_arguments(int argc, char* argv[]) {
         }
         if (strcmp(optarg, "compdb") == 0) {
           result.output_format = OutputFormat::COMPDB;
+        } else if (strcmp(optarg, "compdb_commands") == 0) {
+          result.output_format = OutputFormat::COMPDB;
+          result.compdb_use_commands = true;
         } else {
           usage();
         }
@@ -122,7 +130,7 @@ void text_to_file(const interceptor::Log& log, const fs::path& output) {
   }
 }
 
-void compdb_to_file(const interceptor::Log& log, const fs::path& output) {
+void compdb_to_file(const interceptor::Log& log, const fs::path& output, bool use_commands) {
   static const std::unordered_set<std::string_view> kCompileExtensions = {
       ".c", ".cc", ".cpp", ".cxx", ".S",
   };
@@ -179,8 +187,12 @@ void compdb_to_file(const interceptor::Log& log, const fs::path& output) {
       if (!single_output.empty()) {
         compile_command.set_output(single_output);
       }
-      *compile_command.mutable_arguments() = {command.arguments().cbegin(),
-                                              command.arguments().cend()};
+      if (use_commands) {
+        compile_command.set_command(interceptor::command_line(command));
+      } else {
+        *compile_command.mutable_arguments() = {command.arguments().cbegin(),
+                                                command.arguments().cend()};
+      }
     }
   }
 
@@ -218,7 +230,7 @@ int main(int argc, char* argv[]) {
       text_to_file(log, options.output);
       break;
     case OutputFormat::COMPDB:
-      compdb_to_file(log, options.output);
+      compdb_to_file(log, options.output, options.compdb_use_commands);
       break;
   }
 }
