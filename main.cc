@@ -147,9 +147,14 @@ class CommandLog {
         google::protobuf::io::IstreamInputStream input_stream(&command_log);
         interceptor::Message message;
         while (true) {
+          bool clean_eof = false;
           if (!google::protobuf::util::ParseDelimitedFromZeroCopyStream(&message, &input_stream,
-                                                                        nullptr)) {
-            break;
+                                                                        &clean_eof)) {
+            if (clean_eof) {
+              break;
+            }
+            std::cerr << "Failed to read intermediate command log entry! Skipping!\n";
+            continue;
           }
           if (message.has_command()) {
             log.add_commands()->Swap(message.release_command());
