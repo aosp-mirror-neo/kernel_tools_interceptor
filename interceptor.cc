@@ -17,6 +17,7 @@
 #include "interceptor.h"
 
 #include <dlfcn.h>
+#include <fcntl.h>
 #include <unistd.h>
 
 #include <algorithm>
@@ -36,6 +37,8 @@
 #include <string_view>
 #include <type_traits>
 #include <utility>
+
+#include <android-base/unique_fd.h>
 
 #include <google/protobuf/util/delimited_message_util.h>
 
@@ -313,13 +316,23 @@ static void process_command(const char* filename, char* const argv[], char* cons
 
 static void log(const interceptor::Command& command) {
   if (const auto log = command_getenv(command, kEnvCommandLog)) {
-    std::ofstream file;
-    file.open(std::string(*log), std::ofstream::out | std::ofstream::app | std::ofstream::binary);
     interceptor::Message message;
     *message.mutable_command() = command;
     message.mutable_command()->clear_environment_variables();
-    if (file.is_open()) {
-      google::protobuf::util::SerializeDelimitedToOstream(message, &file);
+
+    std::ostringstream os;
+    google::protobuf::util::SerializeDelimitedToOstream(message, &os);
+
+    const auto& str = os.str();
+    android::base::unique_fd fd(TEMP_FAILURE_RETRY(open(log->c_str(), O_WRONLY | O_APPEND)));
+    if (!fd.ok()) {
+      std::cerr << "Could not open " << std::quoted(*log) << ": " << strerror(errno);
+      return;
+    }
+
+    if (TEMP_FAILURE_RETRY(write(fd, str.data(), str.size())) < str.size()) {
+      std::cerr << "Could not write " << std::quoted(*log) << ": " << strerror(errno);
+      return;
     }
   }
 }
