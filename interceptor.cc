@@ -23,11 +23,13 @@
 #include <array>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <initializer_list>
 #include <iomanip>
 #include <iostream>
 #include <iterator>
 #include <memory>
+#include <optional>
 #include <regex>
 #include <sstream>
 #include <string>
@@ -35,8 +37,9 @@
 #include <type_traits>
 #include <utility>
 
-#include <android-base/strings.h>
 #include <google/protobuf/util/delimited_message_util.h>
+
+#include "interceptor_utils.h"
 
 namespace fs = std::filesystem;
 
@@ -140,46 +143,6 @@ static void default_make_relative(Command* command) {
   replace_all(*command->mutable_program());
   std::for_each(command->mutable_arguments()->begin(), command->mutable_arguments()->end(), replace_all);
 }
-
-template <typename V>
-static void dump_vector(std::ostream& os, const V& vec) {
-  bool comma = false;
-  for (const auto& e : vec) {
-    if (comma) {
-      os << ", ";
-    }
-    os << std::quoted(e);
-    comma = true;
-  }
-}
-
-std::ostream& operator<<(std::ostream& os, const interceptor::Command& command) {
-
-  os << "[(";
-  dump_vector(os, command.inputs());
-  os << ") => (";
-  dump_vector(os, command.outputs());
-  os << ")] ";
-
-  // TODO: chain output iterators instead and find a common expression
-  const static auto escape = [](auto in) {
-    in = android::base::StringReplace(in, "\t", "\\t", true);
-    in = android::base::StringReplace(in, "\n", "\\n", true);
-    return in;
-  };
-
-  std::ostringstream cmd;
-  cmd << command.program();
-  for (auto I = std::next(command.arguments().cbegin()), E = command.arguments().cend(); I != E; ++I) {
-    cmd << ' ' << escape(*I);
-  }
-
-  os << cmd.str();
-  return os;
-
-}
-
-/// COMMAND ANALYSIS
 
 struct InputsOutputs {
   Inputs inputs;

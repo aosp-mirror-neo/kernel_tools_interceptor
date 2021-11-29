@@ -31,6 +31,7 @@ license {
 cc_defaults {
     name: "interceptor_defaults",
     static_libs: [
+        "libbase",
         "libc++fs",
         "libinterceptor_log",
         "libprotobuf-cpp-full",
@@ -42,8 +43,16 @@ cc_library_host_shared {
     srcs: ["interceptor.cc"],
     defaults: ["interceptor_defaults"],
     static_libs: [
-        "libbase",
+        "interceptor_utils",
     ],
+}
+
+cc_library_host_static {
+    name: "interceptor_utils",
+    srcs: [
+        "interceptor_utils.cc",
+    ],
+    defaults: ["interceptor_defaults"],
 }
 
 cc_library_host_static {
@@ -61,12 +70,15 @@ cc_binary_host {
     name: "interceptor",
     srcs: ["main.cc"],
     defaults: ["interceptor_defaults"],
+    static_libs: ["interceptor_utils"],
+
 }
 
 cc_binary_host {
     name: "interceptor_analysis",
     srcs: ["analysis.cc"],
     defaults: ["interceptor_defaults"],
+    static_libs: ["interceptor_utils"],
 
     // unused parameters in protobuf/stubs/bytestream.h
     cflags: ["-Wno-error=unused-parameter"],

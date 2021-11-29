@@ -40,6 +40,12 @@ target_link_libraries(interceptor_log ${Protobuf_LIBRARIES})
 
 set(common_libraries interceptor_log android-base)
 
+# interceptor_utils
+add_library(interceptor_utils STATIC interceptor_utils.cc)
+target_link_libraries(interceptor_utils ${common_libraries})
+
+list(APPEND common_libraries interceptor_utils)
+
 # libinterceptor.so
 add_library(libinterceptor SHARED interceptor.cc)
 target_link_libraries(libinterceptor ${common_libraries})

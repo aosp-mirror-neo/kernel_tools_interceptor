@@ -14,11 +14,10 @@
  * limitations under the License.
  */
 
-#include <functional>
-#include <optional>
+#pragma once
+
 #include <string>
 #include <type_traits>
-#include <unordered_map>
 #include <vector>
 
 #include "log.pb.h"
@@ -36,7 +35,5 @@ using EnvMap = std::remove_pointer_t<decltype(Command().mutable_environment_vari
 
 using Inputs = std::vector<std::string>;
 using Outputs = Inputs;
-
-std::ostream& operator<<(std::ostream& os, const interceptor::Command& command);
 
 }  // namespace interceptor

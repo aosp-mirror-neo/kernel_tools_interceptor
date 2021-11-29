@@ -18,13 +18,16 @@
 #include <google/protobuf/text_format.h>
 #include <google/protobuf/util/json_util.h>
 #include <sysexits.h>
+#include <algorithm>
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
-#include <iterator>
+#include <string>
+#include <string_view>
 #include <unordered_set>
+#include <vector>
 
 #include "log.pb.h"
 
