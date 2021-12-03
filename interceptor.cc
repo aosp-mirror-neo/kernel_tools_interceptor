@@ -272,6 +272,24 @@ class ArchiverAnalyzer : public Analyzer {
   bool should_recurse(Command*) const final { return false; }
 };
 
+class FixdepAnalyzer : public Analyzer {
+  InputsOutputs determine_inputs_outputs(const Command& command) const final {
+    InputsOutputs result;
+    const auto& arguments = command.arguments();
+
+    if (arguments.size() < 3) {
+      return result;
+    }
+
+    // fixdep reads the object file and the .d file and outputs to the .d file
+    result.outputs.push_back(arguments[1]);
+    result.inputs.push_back(arguments[1]);
+    result.inputs.push_back(arguments[2]);
+
+    return result;
+  };
+};
+
 static const std::initializer_list<
     std::pair<std::regex, std::function<std::unique_ptr<Analyzer>()>>>
     analyzers{
@@ -282,6 +300,10 @@ static const std::initializer_list<
         {
             std::regex("^(.*/)?(llvm-)?ar$"),
             []() { return std::make_unique<ArchiverAnalyzer>(); },
+        },
+        {
+            std::regex("^scripts/basic/fixdep$"),
+            []() { return std::make_unique<FixdepAnalyzer>(); },
         },
     };
 
