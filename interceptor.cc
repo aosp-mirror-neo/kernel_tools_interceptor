@@ -187,15 +187,15 @@ void Analyzer::set_inputs_outputs(Command* command) const {
       output = output.substr(2);
     }
   }
-  for (const auto& input : inputs) {
+  *command->mutable_inputs() = {inputs.begin(), inputs.end()};
+  *command->mutable_outputs() = {outputs.begin(), outputs.end()};
+
+  for (const auto& input : command->inputs()) {
     if (!fs::is_regular_file(input)) {
       std::cerr << "missing input: " << input << "\n" << *command << "\n";
       exit(1);
     }
   }
-
-  *command->mutable_inputs() = {inputs.begin(), inputs.end()};
-  *command->mutable_outputs() = {outputs.begin(), outputs.end()};
 }
 
 class CompileLinkerAnalyzer : public Analyzer {
