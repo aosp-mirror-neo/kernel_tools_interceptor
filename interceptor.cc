@@ -57,15 +57,10 @@ static std::optional<interceptor::Command> process_command(const char* filename,
 // log command if logging is enabled
 static void log(const interceptor::Command&);
 
-// disable LD_PRELOAD= in the environment
-static void disable_ld_preload(char* const envp[]);
-
-// execute potentially modified command (with execve())
-static int execute_execve(const interceptor::Command&, char* const envp[]);
-
-// execute potentially modified command (with posix_spawn())
-static int execute_posix_spawn(pid_t*, const posix_spawn_file_actions_t*, const posix_spawnattr_t*,
-                               const interceptor::Command&, char* const envp[]);
+// execute potentially modified command
+using executor_t = std::function<int(const char* filename, char* const argv[], char* const envp[])>;
+static int execute(const char* filename, char* const argv[], char* const envp[],
+                   const executor_t& executor);
 
 // OVERLOADS for LD_PRELOAD USE
 
@@ -74,21 +69,10 @@ static auto const old_execve = reinterpret_cast<decltype(execve)*>(dlsym(RTLD_NE
 
 extern "C" {
 int execve(const char* filename, char* const argv[], char* const envp[]) {
-  // pass on to process_command(), if unhandled, fall back to the original
-  // execve
-  bool should_recurse = true;
-  auto command = process_command(filename, argv, envp, &should_recurse);
-
-  if (!should_recurse) {
-    disable_ld_preload(envp);
-  }
-
-  if (command.has_value()) {
-    // pass down the transformed command to execve
-    return execute_execve(*command, envp);
-  }
-  // else fall back to the original call
-  return old_execve(filename, argv, envp);
+  return execute(filename, argv, envp,
+                 [&](const char* file, char* const arguments[], char* const environment[]) {
+                   return old_execve(file, arguments, environment);
+                 });
 }
 }  // extern "C"
 
@@ -99,21 +83,10 @@ static auto const old_posix_spawn =
 extern "C" {
 int posix_spawn(pid_t* pid, const char* filename, const posix_spawn_file_actions_t* file_actions,
                 const posix_spawnattr_t* attrp, char* const argv[], char* const envp[]) {
-  // pass on to process_command(), if unhandled, fall back to the original
-  // execve
-  bool should_recurse = true;
-  auto command = process_command(filename, argv, envp, &should_recurse);
-
-  if (!should_recurse) {
-    disable_ld_preload(envp);
-  }
-
-  if (command.has_value()) {
-    // pass down the transformed command to execve
-    return execute_posix_spawn(pid, file_actions, attrp, *command, envp);
-  }
-  // else fall back to the original call
-  return old_posix_spawn(pid, filename, file_actions, attrp, argv, envp);
+  return execute(filename, argv, envp,
+                 [&](const char* file, char* const arguments[], char* const environment[]) {
+                   return old_posix_spawn(pid, file, file_actions, attrp, arguments, environment);
+                 });
 }
 }  // extern "C"
 
@@ -417,19 +390,21 @@ static void disable_ld_preload(char* const envp[]) {
   }
 }
 
-static int execute_execve(const interceptor::Command& command, char* const envp[]) {
-  // TODO: at this point, we could free some memory that is held in Command.
-  //       While the arguments vector is reused for arguments, we could free
-  //       the EnvMap and the original arguments.
+int execute(const char* filename, char* const argv[], char* const envp[],
+            const executor_t& executor) {
+  // pass on to process_command(), if unhandled, fall back to the original executor
+  bool should_recurse = true;
+  auto command = process_command(filename, argv, envp, &should_recurse);
 
-  // does not actually return
-  return old_execve(command.program().c_str(), const_cast<char**>(argv_vector(command).data()),
+  if (!should_recurse) {
+    disable_ld_preload(envp);
+  }
+
+  if (command.has_value()) {
+    // pass down the transformed command to the executor
+    return executor(command->program().c_str(), const_cast<char**>(argv_vector(*command).data()),
                     envp);
-}
-
-static int execute_posix_spawn(pid_t* pid, const posix_spawn_file_actions_t* file_actions,
-                               const posix_spawnattr_t* attrp, const interceptor::Command& command,
-                               char* const envp[]) {
-  return old_posix_spawn(pid, command.program().c_str(), file_actions, attrp,
-                         const_cast<char**>(c_arguments(command).data()), envp);
+  }
+  // else fall back to the original call
+  return executor(filename, argv, envp);
 }
