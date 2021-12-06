@@ -49,13 +49,14 @@ namespace fs = std::filesystem;
 // UTILITY function declarations
 
 // process applicable calls (i.e. programs that we might be able to handle)
-static void process_command(const char* filename, char* const argv[], char* const envp[]);
+static std::optional<interceptor::Command> process_command(const char* filename, char* const argv[],
+                                                           char* const envp[]);
 
 // log command if logging is enabled
 static void log(const interceptor::Command&);
 
 // execute potentially modified command
-static void execute(const interceptor::Command&, char* const envp[]);
+static int execute_execve(const interceptor::Command&, char* const envp[]);
 
 // OVERLOADS for LD_PRELOAD USE
 
@@ -66,7 +67,13 @@ extern "C" {
 int execve(const char* filename, char* const argv[], char* const envp[]) {
   // pass on to process_command(), if unhandled, fall back to the original
   // execve
-  process_command(filename, argv, envp);
+  auto command = process_command(filename, argv, envp);
+
+  if (command.has_value()) {
+    // pass down the transformed command to execve
+    return execute_execve(*command, envp);
+  }
+  // else fall back to the original call
   return old_execve(filename, argv, envp);
 }
 }  // extern "C"
@@ -105,7 +112,7 @@ static std::optional<std::string> command_getenv(const Command& command, const c
   return {};
 }
 
-static void default_make_relative(Command* command) {
+static bool default_make_relative(Command* command) {
   // determine the ROOT_DIR
   std::string root_directory;
   if (const auto root = command_getenv(*command, kEnvRootDirectory)) {
@@ -114,7 +121,7 @@ static void default_make_relative(Command* command) {
       root_directory += '/';
     }
   } else {
-    return;
+    return false;
   }
 
   // determine the relative path to ROOT_DIR from the current working dir
@@ -129,7 +136,7 @@ static void default_make_relative(Command* command) {
   // TODO: This is generally bad as this means we can't make anything relative.
   // This happens if the out dir is outside of the root.
   if (relative_root.find(root_directory) != std::string::npos) {
-    return;
+    return false;
   }
 
   command->set_current_directory(fs::relative(command->current_directory(), root_directory));
@@ -145,6 +152,8 @@ static void default_make_relative(Command* command) {
   // now go and replace everything
   replace_all(*command->mutable_program());
   std::for_each(command->mutable_arguments()->begin(), command->mutable_arguments()->end(), replace_all);
+
+  return true;
 }
 
 struct InputsOutputs {
@@ -158,7 +167,7 @@ class Analyzer {
   virtual ~Analyzer() = default;
 
   void set_inputs_outputs(Command* command) const;
-  virtual void make_relative(Command*) const {}
+  virtual bool make_relative(Command*) const { return false; }
 
  protected:
   virtual InputsOutputs determine_inputs_outputs(const Command&) const { return {}; }
@@ -235,7 +244,7 @@ class CompileLinkerAnalyzer : public Analyzer {
     return result;
   }
 
-  void make_relative(Command* command) const final { default_make_relative(command); }
+  bool make_relative(Command* command) const final { return default_make_relative(command); }
 };
 
 class ArchiverAnalyzer : public Analyzer {
@@ -256,7 +265,7 @@ class ArchiverAnalyzer : public Analyzer {
     return result;
   }
 
-  void make_relative(Command* command) const final { default_make_relative(command); }
+  bool make_relative(Command* command) const final { return default_make_relative(command); }
 };
 
 static const std::initializer_list<
@@ -285,12 +294,13 @@ std::unique_ptr<Analyzer> Analyzer::get(const Command& command) {
 
 /// UTILITY FUNCTIONS
 
-static void process_command(const char* filename, char* const argv[], char* const envp[]) {
+static std::optional<interceptor::Command> process_command(const char* filename, char* const argv[],
+                                                           char* const envp[]) {
   // First, try to find out whether we at all can handle this command. If not,
   // simply return and fall back to the original handler.
 
   if (!fs::is_regular_file(filename)) {
-    return;
+    return {};
   }
 
   // Ok, we can handle that one, let's transform it.
@@ -299,19 +309,23 @@ static void process_command(const char* filename, char* const argv[], char* cons
 
   const auto analyzer = interceptor::Analyzer::get(command);
 
+  bool transformed = false;
+
   // rewrite all command line arguments (including the program itself) to use
   // paths relative to ROOT_DIR. This is essential for reproducible builds and
   // furthermore necessary to produce cache hits in RBE.
   if (command_getenv(command, kEnvMakeRelative)) {
-    analyzer->make_relative(&command);
+    transformed |= analyzer->make_relative(&command);
   }
 
   analyzer->set_inputs_outputs(&command);
 
   log(command);
 
-  // pass down the transformed command to execve
-  execute(command, envp);
+  if (transformed) {
+    return command;
+  }
+  return {};
 }
 
 static void log(const interceptor::Command& command) {
@@ -337,7 +351,7 @@ static void log(const interceptor::Command& command) {
   }
 }
 
-static void execute(const interceptor::Command& command, char* const envp[]) {
+static int execute_execve(const interceptor::Command& command, char* const envp[]) {
   std::vector<const char*> c_arguments;
   c_arguments.reserve(command.arguments().size() + 1);
   c_arguments[command.arguments().size()] = nullptr;
@@ -348,6 +362,6 @@ static void execute(const interceptor::Command& command, char* const envp[]) {
   //       While the arguments vector is reused for arguments, we could free
   //       the EnvMap and the original arguments.
 
-  // does not return
-  old_execve(command.program().c_str(), const_cast<char**>(c_arguments.data()), envp);
+  // does not actually return
+  return old_execve(command.program().c_str(), const_cast<char**>(c_arguments.data()), envp);
 }
