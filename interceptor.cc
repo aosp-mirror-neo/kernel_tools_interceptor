@@ -50,10 +50,14 @@ namespace fs = std::filesystem;
 
 // process applicable calls (i.e. programs that we might be able to handle)
 static std::optional<interceptor::Command> process_command(const char* filename, char* const argv[],
-                                                           char* const envp[]);
+                                                           char* const envp[],
+                                                           bool* should_recurse);
 
 // log command if logging is enabled
 static void log(const interceptor::Command&);
+
+// disable LD_PRELOAD= in the environment
+static void disable_ld_preload(char* const envp[]);
 
 // execute potentially modified command
 static int execute_execve(const interceptor::Command&, char* const envp[]);
@@ -67,7 +71,12 @@ extern "C" {
 int execve(const char* filename, char* const argv[], char* const envp[]) {
   // pass on to process_command(), if unhandled, fall back to the original
   // execve
-  auto command = process_command(filename, argv, envp);
+  bool should_recurse = true;
+  auto command = process_command(filename, argv, envp, &should_recurse);
+
+  if (!should_recurse) {
+    disable_ld_preload(envp);
+  }
 
   if (command.has_value()) {
     // pass down the transformed command to execve
@@ -168,6 +177,7 @@ class Analyzer {
 
   void set_inputs_outputs(Command* command) const;
   virtual bool make_relative(Command*) const { return false; }
+  virtual bool should_recurse(Command*) const { return true; }
 
  protected:
   virtual InputsOutputs determine_inputs_outputs(const Command&) const { return {}; }
@@ -245,6 +255,10 @@ class CompileLinkerAnalyzer : public Analyzer {
   }
 
   bool make_relative(Command* command) const final { return default_make_relative(command); }
+
+  // do not recurse the interceptor into the subprocesses of compilers/linkers;
+  // otherwise we will trace (and get confused by) ld.lld/cc1-plus and friends.
+  bool should_recurse(Command*) const final { return false; }
 };
 
 class ArchiverAnalyzer : public Analyzer {
@@ -266,6 +280,7 @@ class ArchiverAnalyzer : public Analyzer {
   }
 
   bool make_relative(Command* command) const final { return default_make_relative(command); }
+  bool should_recurse(Command*) const final { return false; }
 };
 
 static const std::initializer_list<
@@ -295,7 +310,8 @@ std::unique_ptr<Analyzer> Analyzer::get(const Command& command) {
 /// UTILITY FUNCTIONS
 
 static std::optional<interceptor::Command> process_command(const char* filename, char* const argv[],
-                                                           char* const envp[]) {
+                                                           char* const envp[],
+                                                           bool* should_recurse) {
   // First, try to find out whether we at all can handle this command. If not,
   // simply return and fall back to the original handler.
 
@@ -319,6 +335,7 @@ static std::optional<interceptor::Command> process_command(const char* filename,
   }
 
   analyzer->set_inputs_outputs(&command);
+  *should_recurse = analyzer->should_recurse(&command);
 
   log(command);
 
@@ -359,6 +376,15 @@ static std::vector<const char*> argv_vector(const interceptor::Command& command)
     result.push_back(arg.c_str());
   }
   return result;
+}
+
+static void disable_ld_preload(char* const envp[]) {
+  for (auto current_env_var = envp; *current_env_var; ++current_env_var) {
+    const std::string_view s(*current_env_var);
+    if (s.rfind("LD_PRELOAD=", 0) == 0) {
+      *current_env_var[0] = '\0';
+    }
+  }
 }
 
 static int execute_execve(const interceptor::Command& command, char* const envp[]) {
