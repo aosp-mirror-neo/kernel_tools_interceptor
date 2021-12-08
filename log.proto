@@ -26,6 +26,7 @@ message Command {
   string current_directory = 4;
   repeated string inputs = 5;
   repeated string outputs = 6;
+  string analyzer = 7;
 };
 
 // A single message as emitted by an intercepted process. It can contain any of
