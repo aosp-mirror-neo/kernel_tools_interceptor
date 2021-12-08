@@ -75,8 +75,7 @@ static Options parse_arguments(int argc, char* argv[]) {
       case 't':
         if (strcmp(optarg, "text") == 0) {
           result.output_format = OutputFormat::TEXT;
-        }
-        if (strcmp(optarg, "compdb") == 0) {
+        } else if (strcmp(optarg, "compdb") == 0) {
           result.output_format = OutputFormat::COMPDB;
         } else if (strcmp(optarg, "compdb_commands") == 0) {
           result.output_format = OutputFormat::COMPDB;
