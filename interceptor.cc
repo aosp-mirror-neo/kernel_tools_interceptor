@@ -177,6 +177,7 @@ class Analyzer {
   void set_inputs_outputs(Command* command) const;
   virtual bool make_relative(Command*, const fs::path&) const { return false; }
   virtual bool should_recurse(Command*) const { return true; }
+  virtual bool make_fake(Command*) const { return false; }
 
  protected:
   virtual InputsOutputs determine_inputs_outputs(const Command&) const { return {}; }
@@ -194,6 +195,28 @@ void Analyzer::set_inputs_outputs(Command* command) const {
       exit(1);
     }
   }
+}
+
+int default_fake(Command* command) {
+  if (command->outputs().empty()) {
+    return false;
+  }
+
+  // rewrite the command to just produce empty files for any output
+  command->set_program("/bin/sh");
+  command->clear_arguments();
+  command->add_arguments("/bin/sh");
+  command->add_arguments("-c");
+
+  // truncate makes sure we leave an empty file even if the output existed from
+  // an earlier run.
+  std::ostringstream command_line("truncate -s 0", std::ios_base::ate);
+  for (const auto& output : command->outputs()) {
+    command_line << ' ' << output;
+  }
+  command->add_arguments(command_line.str());
+
+  return true;
 }
 
 class CompileLinkerAnalyzer : public Analyzer {
@@ -249,6 +272,7 @@ class CompileLinkerAnalyzer : public Analyzer {
   // do not recurse the interceptor into the subprocesses of compilers/linkers;
   // otherwise we will trace (and get confused by) ld.lld/cc1-plus and friends.
   bool should_recurse(Command*) const final { return false; }
+  bool make_fake(Command* command) const final { return default_fake(command); }
 };
 
 class ArchiverAnalyzer : public Analyzer {
@@ -273,6 +297,7 @@ class ArchiverAnalyzer : public Analyzer {
     return default_make_relative(command, root_directory);
   }
   bool should_recurse(Command*) const final { return false; }
+  bool make_fake(Command* command) const final { return default_fake(command); }
 };
 
 class FixdepAnalyzer : public Analyzer {
@@ -291,6 +316,8 @@ class FixdepAnalyzer : public Analyzer {
 
     return result;
   };
+
+  bool make_fake(Command* command) const final { return default_fake(command); }
 };
 
 static const std::initializer_list<
@@ -358,6 +385,12 @@ static std::optional<interceptor::Command> process_command(const char* filename,
   *should_recurse = analyzer->should_recurse(&command);
 
   log(command);
+
+  // now that we have logged the command away, we can entirely rewrite it, or
+  // whatever the analyzer thinks a good fake execution looks like.
+  if (command_getenv(command, kEnvFake)) {
+    transformed |= analyzer->make_fake(&command);
+  }
 
   if (transformed) {
     return command;
