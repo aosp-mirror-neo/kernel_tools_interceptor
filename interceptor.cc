@@ -226,7 +226,7 @@ class CompileLinkerAnalyzer : public Analyzer {
 
   InputsOutputs determine_inputs_outputs(const Command& command) const final {
     static constexpr std::array kSkipNextArguments{
-        "-isystem", "-I", "-L", "-m", "-soname", "-z",
+        "-isystem", "-I", "-L", "-m", "-soname", "-z", "-x",
     };
     static constexpr std::string_view kOutputOption = "-Wp,-MMD,";
 
